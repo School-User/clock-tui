@@ -78,6 +78,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     private static final int PAGE_WEATHER = 4;
     private static final int PAGE_MUSIC = 5;
     private static final int PAGE_AGENTS = 6;
+    private static final int PAGE_MACROS = 7;
     private static final int USER_PAGE_BASE = 100;
 
     private final Paint block = new Paint();
@@ -316,6 +317,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
                     } else if (held < 800 && Math.abs(dx) < getWidth() * 0.04f
                             && Math.abs(dy) < getHeight() * 0.05f) {
                         tapControls(e.getX(), e.getY());
+                        tapMacros(e.getX(), e.getY());
                     }
                 }
                 armed = false;
@@ -367,6 +369,8 @@ public class ClockView extends View implements Runnable, SensorEventListener {
             drawMusicPage(c, w, h, l, t, r, b);
         } else if (id == PAGE_AGENTS) {
             drawAgentsPage(c, w, h, l, t, r, b);
+        } else if (id == PAGE_MACROS) {
+            drawMacrosPage(c, w, h, l, t, r, b);
         } else if (id == PAGE_HOST) {
             drawHostPage(c, w, h, l, t, r, b);
         } else {
@@ -751,6 +755,116 @@ public class ClockView extends View implements Runnable, SensorEventListener {
         long s = Math.max(0, ms / 1000);
         if (s < 60) return s + "s";
         return (s / 60) + "m " + (s % 60) + "s";
+    }
+
+    // --------------------------------------------------------------- macros
+
+    private final RectF[] macroRects = {new RectF(), new RectF(), new RectF(), new RectF(),
+            new RectF(), new RectF(), new RectF(), new RectF()};
+    private int hitMacro = -1;
+    private long hitMacroAt;
+
+    private int macroCount() {
+        JSONObject root = hostJson();
+        JSONArray arr = root == null ? null : root.optJSONArray("macros");
+        return arr == null ? 0 : arr.length();
+    }
+
+    private void layoutMacros(int w, int h, float l, float t, float r, float b, int n) {
+        int rows = Math.max(1, (n + 1) / 2);
+        float pad = w * 0.045f;
+        float gap = w * 0.020f;
+        float top = t + h * 0.245f;
+        float bot = b - h * 0.090f;
+        float cellW = (r - pad - (l + pad) - gap) / 2f;
+        float vgap = h * 0.022f;
+        float cellH = Math.min(h * 0.130f, (bot - top - (rows - 1) * vgap) / rows);
+        for (int i = 0; i < macroRects.length; i++) {
+            int col = i % 2, row = i / 2;
+            float x = l + pad + col * (cellW + gap);
+            float y = top + row * (cellH + vgap);
+            macroRects[i].set(x, y, x + cellW, y + cellH);
+        }
+    }
+
+    /** Page: buttons that run commands defined on the PC (macros.json). */
+    private void drawMacrosPage(Canvas c, int w, int h, float l, float t, float r, float b) {
+        JSONObject root = hostJson();
+        JSONArray arr = root == null ? null : root.optJSONArray("macros");
+        int n = arr == null ? 0 : arr.length();
+        float pad = w * 0.045f;
+
+        monoBig.setTextSize(h * 0.060f);
+        c.drawText("MACROS", l + pad, t + h * 0.150f, monoBig);
+
+        monoDim.setTextSize(h * 0.030f);
+        String count = n + (n == 1 ? " BUTTON" : " BUTTONS");
+        c.drawText(count, r - pad - monoDim.measureText(count), t + h * 0.150f, monoDim);
+
+        rule.setStrokeWidth(Math.max(1f, h * 0.0035f));
+        rule.setPathEffect(new DashPathEffect(new float[]{h * 0.010f, h * 0.008f}, 0f));
+        c.drawLine(l + pad, t + h * 0.185f, r - pad, t + h * 0.185f, rule);
+
+        if (n == 0) {
+            mono.setTextSize(h * 0.042f);
+            c.drawText("no macros defined", l + pad, t + h * 0.300f, monoDim);
+            mono.setTextSize(h * 0.032f);
+            c.drawText("add ~/.config/clock-tui/macros.json on the computer",
+                    l + pad, t + h * 0.355f, monoDim);
+            return;
+        }
+
+        layoutMacros(w, h, l, t, r, b, n);
+        long since = SystemClock.elapsedRealtime() - hitMacroAt;
+        graphBox.setStrokeWidth(Math.max(1.5f, h * 0.004f));
+        mono.setTextSize(h * 0.042f);
+
+        for (int i = 0; i < n; i++) {
+            JSONObject m = arr.optJSONObject(i);
+            String label = m == null ? "?" : m.optString("label", "?");
+            RectF rc = macroRects[i];
+            boolean lit = i == hitMacro && since < 300;
+            if (lit) {
+                c.drawRect(rc, inverse);
+                inverseText.setTextSize(mono.getTextSize());
+                String txt = fit(label, inverseText, rc.width() - h * 0.06f);
+                c.drawText(txt, rc.centerX() - inverseText.measureText(txt) / 2f,
+                        rc.centerY() + h * 0.014f, inverseText);
+            } else {
+                c.drawRect(rc, graphBox);
+                String txt = fit(label, mono, rc.width() - h * 0.06f);
+                c.drawText(txt, rc.centerX() - mono.measureText(txt) / 2f,
+                        rc.centerY() + h * 0.014f, mono);
+            }
+        }
+
+        monoDim.setTextSize(h * 0.028f);
+        String hint = "tap to run on the computer";
+        c.drawText(hint, (w - monoDim.measureText(hint)) / 2f, b - h * 0.085f, monoDim);
+    }
+
+    /** Tap on a macro button -> tell the agent which id to run. */
+    private void tapMacros(float x, float y) {
+        int id = pages().get(Math.floorMod(page, pages().size()));
+        if (id != PAGE_MACROS) return;
+        int w = getWidth(), h = getHeight();
+        float m = h * 0.030f;
+        JSONObject root = hostJson();
+        JSONArray arr = root == null ? null : root.optJSONArray("macros");
+        if (arr == null) return;
+        int n = arr.length();
+        layoutMacros(w, h, m, m, w - m, h - m, n);
+        for (int i = 0; i < n && i < macroRects.length; i++) {
+            if (!macroRects[i].contains(x, y)) continue;
+            JSONObject mo = arr.optJSONObject(i);
+            String mid = mo == null ? "" : mo.optString("id", "");
+            if (mid.isEmpty()) return;
+            hitMacro = i;
+            hitMacroAt = SystemClock.elapsedRealtime();
+            sendCommand("macro " + mid);
+            invalidate();
+            return;
+        }
     }
 
     /** Page: AI coding sessions running on the PC, pushed by the agent. */
@@ -1706,6 +1820,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
                     : id == PAGE_WEATHER ? "WEATHER"
                     : id == PAGE_MUSIC ? "MUSIC"
                     : id == PAGE_AGENTS ? "AGENTS"
+                    : id == PAGE_MACROS ? "MACROS"
                     : "SYSTEM";
         }
 
@@ -1771,6 +1886,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
         if (cfg.weather) ids.add(PAGE_WEATHER);
         if (cfg.music) ids.add(PAGE_MUSIC);
         if (cfg.agents) ids.add(PAGE_AGENTS);
+        if (cfg.macros && macroCount() > 0) ids.add(PAGE_MACROS);
         if (cfg.host) ids.add(PAGE_HOST);
         if (cfg.calendar) ids.add(PAGE_CALENDAR);
         if (cfg.system) ids.add(PAGE_SYSTEM);

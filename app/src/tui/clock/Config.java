@@ -24,6 +24,7 @@ public final class Config {
     public boolean weather   = true;    // show the weather page
     public boolean music     = true;    // show the now-playing page
     public boolean agents    = true;    // show the AI agents page
+    public boolean macros    = true;    // show the macro buttons page
     public boolean boost     = false;   // max brightness: palette pushed to white
     public int     rotate    = 0;       // auto-advance pages every N seconds (0 = off)
     public String  date      = "long";  // long | short | iso | off
@@ -72,6 +73,7 @@ public final class Config {
         c.boost      = o.optBoolean("boost", c.boost);
         c.music      = o.optBoolean("music", c.music);
         c.agents     = o.optBoolean("agents", c.agents);
+        c.macros     = o.optBoolean("macros", c.macros);
         c.rotate     = Math.max(0, Math.min(3600, o.optInt("rotate", c.rotate)));
         c.date       = oneOf(o.optString("date", c.date), "long", "short", "iso", "off");
         c.theme      = oneOf(o.optString("theme", c.theme), "green", "amber", "cyan", "mono");
@@ -99,6 +101,7 @@ public final class Config {
             o.put("boost", boost);
             o.put("music", music);
             o.put("agents", agents);
+            o.put("macros", macros);
             o.put("rotate", rotate);
             o.put("date", date);
             o.put("theme", theme);

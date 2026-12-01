@@ -24,6 +24,7 @@ WEATHER_TTL = 600          # refresh Open-Meteo every 10 min
 ART_REMOTE = "/sdcard/Android/data/tui.clock/files/art.jpg"
 LYRICS_REMOTE = "/sdcard/Android/data/tui.clock/files/lyrics.json"
 CMDS_REMOTE = "/sdcard/Android/data/tui.clock/files/cmds"
+MACROS_CONFIG = os.path.expanduser("~/.config/clock-tui/macros.json")
 CMD_MPRIS = {"toggle": "PlayPause", "play": "Play", "pause": "Pause",
              "next": "Next", "prev": "Previous"}
 CMD_VOLUME = {"volup": "5%+", "voldown": "5%-"}
@@ -535,6 +536,47 @@ def agent_event():
             "dir": _agent_event["dir"], "age": age}
 
 
+_macros = {"at": -1.0, "data": []}
+
+
+def macros():
+    """Buttons defined locally in macros.json; the clock only gets labels+ids."""
+    try:
+        at = os.path.getmtime(MACROS_CONFIG)
+    except OSError:
+        _macros["data"] = []
+        return []
+    if at != _macros["at"]:
+        _macros["at"] = at
+        items = []
+        try:
+            raw = json.load(open(MACROS_CONFIG))
+            for i, m in enumerate(raw.get("macros", [])[:8]):
+                label = str(m.get("label") or f"MACRO {i + 1}")[:20]
+                slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or f"m{i}"
+                cmd = str(m.get("cmd") or "")
+                if cmd:
+                    items.append({"id": slug, "label": label, "cmd": cmd})
+        except Exception:
+            items = []
+        _macros["data"] = items
+    return _macros["data"]
+
+
+def run_macro(mid):
+    """Run one macro by id, detached from the agent's lifetime."""
+    for m in macros():
+        if m["id"] == mid:
+            try:
+                subprocess.Popen(m["cmd"], shell=True, cwd=os.path.expanduser("~"),
+                                 start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return m["label"]
+            except Exception:
+                return None
+    return None
+
+
 def audio():
     """Default PipeWire sink -> {"pct": 0..100, "muted": bool}."""
     try:
@@ -616,6 +658,10 @@ def handle_commands(serial):
         elif cmd in CMD_VOLUME:
             ok = sink(CMD_VOLUME[cmd])
             label = f"volume {CMD_VOLUME[cmd]}"
+        elif cmd.startswith("macro "):
+            label = run_macro(cmd[6:].strip())
+            ok = label is not None
+            label = f"macro {label}"
         elif cmd in CMD_MPRIS:
             name = mpris_name()
             ok = bool(name) and mpris_call(name, CMD_MPRIS[cmd])
@@ -755,6 +801,7 @@ def sample(prev_cpu, cpu_hist, mem_hist, nv_hist, amd_hist):
         "batt": battery(),
         "vol": audio(),
         "agents": agents(),
+        "macros": [{"id": m["id"], "label": m["label"]} for m in macros()],
         "agent_event": agent_event(),
         "net": network(),
         "up": uptime(),

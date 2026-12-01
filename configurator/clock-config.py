@@ -71,6 +71,7 @@ DEFAULTS = {
     "weather": True,
     "music": True,
     "agents": True,
+    "macros": True,
     "boost": False,
     "rotate": 0,
     "date": "long",
@@ -213,6 +214,7 @@ class Window(Gtk.ApplicationWindow):
         self.sw_wx = field("Weather page", switch(True))
         self.sw_music = field("Music page (now playing)", switch(True))
         self.sw_agents = field("Agents page (AI sessions)", switch(True))
+        self.sw_macros = field("Macros page (tap buttons)", switch(True))
         self.sw_host = field("Host page (this PC's stats)", switch(True))
         self.sw_cal = field("Calendar page", switch(True))
         self.sw_sys = field("System page", switch(True))
@@ -427,6 +429,7 @@ class Window(Gtk.ApplicationWindow):
             "weather": self.sw_wx.get_active(),
             "music": self.sw_music.get_active(),
             "agents": self.sw_agents.get_active(),
+            "macros": self.sw_macros.get_active(),
             "rotate": ROTATE[self.dd_rotate.get_selected()],
             "date": DATES[self.dd_date.get_selected()],
             "theme": THEMES[self.dd_theme.get_selected()],
@@ -453,6 +456,7 @@ class Window(Gtk.ApplicationWindow):
         self.sw_wx.set_active(bool(cfg.get("weather", True)))
         self.sw_music.set_active(bool(cfg.get("music", True)))
         self.sw_agents.set_active(bool(cfg.get("agents", True)))
+        self.sw_macros.set_active(bool(cfg.get("macros", True)))
         self.sw_host.set_active(bool(cfg.get("host", True)))
         self.sw_cal.set_active(bool(cfg.get("calendar", True)))
         self.sw_sys.set_active(bool(cfg.get("system", True)))

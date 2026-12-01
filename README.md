@@ -36,6 +36,8 @@ also means no accounts, no API keys on the device, and nothing to leak.
 - **AI agent monitor**: sees `opencode`, `claude`, `codex`, `freebuff`, … as
   sessions, with BUSY/DONE/IDLE state and a plaque when one finishes
 - **Night dimming** from the ambient light sensor, with tap-to-wake
+- **Macro buttons**: run scripts, apps or window-manager commands on the PC
+  from the touch screen
 - **Screen saver** after a few idle minutes — a minimal dim clock (or a blank
   screen), back on any touch
 - **Host stats**: CPU/MEM/GPU area charts with 5 minutes of history, plus load,
@@ -140,13 +142,14 @@ with `adb shell cmd package resolve-activity --brief -a android.intent.action.MA
 
 | Page | Content |
 |------|---------|
-| 1 · CLOCK | big 5×7 block-digit time, full date line |
-| 2 · WEATHER | temperature, condition, feels-like, humidity, wind, 4-day forecast |
-| 3 · MUSIC | cover art, title/artist/album, progress, synced lyrics, transport + volume |
-| 4 · AGENTS | AI coding sessions on the PC, with BUSY / DONE / IDLE state |
-| 5 · HOST | CPU/MEM/GPU NV/GPU AMD charts, load, disk, temp, battery, network |
-| 6 · CALENDAR | month grid, today inverted |
-| 7 · SYSTEM | the device's own model, OS, kernel, uptime, memory, storage |
+| CLOCK | big 5×7 block-digit time, full date line |
+| WEATHER | temperature, condition, feels-like, humidity, wind, 4-day forecast |
+| MUSIC | cover art, title/artist/album, progress, synced lyrics, transport + volume |
+| AGENTS | AI coding sessions on the PC, with BUSY / DONE / IDLE state |
+| MACROS | up to eight buttons that run commands on the PC (only when defined) |
+| HOST | CPU/MEM/GPU NV/GPU AMD charts, load, disk, temp, battery, network |
+| CALENDAR | month grid, today inverted |
+| SYSTEM | the device's own model, OS, kernel, uptime, memory, storage |
 
 Swipe left/right to change pages; optional auto-rotate (15/30/60 s). Every page
 can be disabled in the configurator, and custom pages are appended after the
@@ -186,6 +189,32 @@ Location resolution, in order:
    wrong city.
 
 Weather data by [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
+
+### Macros
+
+![Macro buttons](docs/macros.png)
+
+Up to eight buttons that run **your** commands on the PC. Define them in
+`~/.config/clock-tui/macros.json`:
+
+```json
+{"macros": [
+  {"label": "TERMINAL", "cmd": "foot"},
+  {"label": "BROWSER",  "cmd": "xdg-open https://news.ycombinator.com"},
+  {"label": "LOCK",     "cmd": "loginctl lock-session"},
+  {"label": "SHOT",     "cmd": "grim ~/Pictures/clock-$(date +%s).png"},
+  {"label": "MUTE",     "cmd": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"}
+]}
+```
+
+The page appears as soon as the list is non-empty. The agent pushes only the
+labels; the device sends back an id, and the *PC* looks up the command — so the
+clock can never dictate what runs. Commands start detached (own session, cwd
+`$HOME`), survive the agent, and their output is discarded.
+
+Handy for window managers too: `hyprctl dispatch workspace 3`,
+`hyprctl dispatch fullscreen 1`, `systemctl suspend`, `playerctl next`, or a
+`notify-send` test. Keep destructive commands out of the first eight.
 
 ### Music and lyrics
 
@@ -268,7 +297,7 @@ Everything lives in the app's external files dir and can be edited by hand:
  "calendar":true,"system":true,"rotate":0,"boost":false,
  "date":"long","theme":"green","brightness":100,
  "night":true,"nightLux":20,"nightLevel":18,
- "saver":true,"saverMin":5,"saverMode":"dim"}
+ "saver":true,"saverMin":5,"saverMode":"dim","macros":true}
 ```
 
 `date`: `long|short|iso|off` · `theme`: `green|amber|cyan|mono` ·
