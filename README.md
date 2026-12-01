@@ -4,8 +4,8 @@ A TUI-styled clock and dashboard for an old Android tablet, plus a GTK4 desktop
 app that configures it over adb.
 
 Built for an **Echo Show 5 (2nd gen)** running LineageOS — a 960×480 screen with
-no Google services, no network, and no battery-backed clock — but it works on
-any Android 10+ device where a kiosk display makes sense.
+no Google services and no battery-backed clock — but it works on any Android
+10+ device where a kiosk display makes sense.
 
 ![CLOCK page](docs/clock.png)
 
@@ -21,10 +21,11 @@ any Android 10+ device where a kiosk display makes sense.
 
 ![Pages, volume keys and the agent monitor in motion](docs/demo.gif)
 
-**The device never touches the network.** A small Python agent on your computer
-fetches weather, music, lyrics, load averages and agent status, then pushes
-JSON to the clock over USB with `adb`. The clock only reads local files — which
-also means no accounts, no API keys on the device, and nothing to leak.
+**The device only goes online for the weather.** A small Python agent on your
+computer pushes music, lyrics, load averages and agent status over USB with
+`adb`, while the clock fetches its own Open-Meteo forecast over Wi-Fi and caches
+it — so weather keeps working with the PC off. There are no accounts, no API
+keys on the device, and nothing to leak.
 
 ## Features
 
@@ -70,18 +71,19 @@ also means no accounts, no API keys on the device, and nothing to leak.
 │                          │  host.json  ◀──────  │ hoststats.py              │
 │  ClockView ─ renders     │  art.jpg    ◀──────  │  ├─ /proc, nvidia-smi     │
 │  every second from       │  lyrics.json◀──────  │  ├─ MPRIS (Spotify)       │
-│  local files             │  weather    ◀──────  │  ├─ Open-Meteo            │
-│                          │                      │  ├─ lrclib.net            │
-│  cmds  ────────────────▶ │                      │  └─ /proc agent scan      │
+│  local files             │                      │  ├─ lrclib.net            │
+│                          │                      │  └─ /proc agent scan      │
+│  weather ──▶ Open-Meteo  │                      │                           │
+│  (Wi-Fi, 10-min cache)   │                      │ clock-config.py (GTK4)    │
+│                          │                      │  └─ config.json via adb   │
+│  cmds  ────────────────▶ │                      │                           │
 │   (taps, volume keys)    │                      │                           │
-└──────────────────────────┘                      │ clock-config.py (GTK4)    │
-                                                  │  └─ config.json via adb   │
-                                                  └───────────────────────────┘
+└──────────────────────────┘                      └───────────────────────────┘
 ```
 
-The device has no network at all; every external data source is fetched on the
-computer and delivered as a file. Commands travel the other way through an
-append-only spool file that the agent polls four times a second.
+The clock fetches weather from Open-Meteo itself and falls back to the host's
+last push; everything else is delivered as a file. Commands travel the other way
+through an append-only spool file that the agent polls four times a second.
 
 ## Requirements
 
@@ -89,6 +91,7 @@ append-only spool file that the agent polls four times a second.
 
 - Android 10+ (developed on Android 11 / LineageOS 18.1, arm64)
 - USB debugging enabled, `adb` authorized
+- Optional Wi-Fi with internet for the on-device weather forecast
 - Ideally something you can leave plugged in — the app keeps the screen awake
 
 **Computer**
@@ -188,7 +191,16 @@ after a device reboot.
 
 ### Weather
 
-Location resolution, in order:
+The **Show fetches the forecast itself** from Open-Meteo over Wi-Fi and caches
+it for 10 minutes, so the weather page keeps working when the computer is off.
+The host agent still pushes its own copy; the clock shows whichever is newer,
+and the host push is the fallback when the Show has no internet.
+
+The location is inherited from the host agent's last push, so the PC's setting
+is used and changes propagate automatically. If the Show has never seen the
+host, it falls back to the device timezone's city, then IP geolocation.
+
+On the computer, location resolution is:
 
 1. `~/.config/clock-tui/weather.json` — optional override:
    ```json
@@ -199,7 +211,8 @@ Location resolution, in order:
    IP geolocation is a last resort because NAT/cloud egress often reports the
    wrong city.
 
-Weather data by [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
+Weather data by [Open-Meteo](https://open-meteo.com) (CC BY 4.0). No API key is
+needed on either side.
 
 ### Macros
 

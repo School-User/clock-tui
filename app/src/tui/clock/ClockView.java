@@ -108,6 +108,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     private final Path graphArea = new Path();
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final WeatherFetcher deviceWeather;
     private final Calendar cal = Calendar.getInstance();
     private final SimpleDateFormat dateFmt;
 
@@ -149,6 +150,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
         scan.setColor(0x12000000);
 
         initClock();
+        deviceWeather = new WeatherFetcher(ctx);
         setConfig(new Config());
     }
 
@@ -287,6 +289,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
             saverOn = false;
         }
         tickNight();
+        if (cfg.weather) deviceWeather.tick();
         if (!takeover && !saverOn && cfg.rotate > 0
                 && SystemClock.uptimeMillis() - pageAt >= cfg.rotate * 1000L) {
             shiftPage(1);
@@ -2031,8 +2034,9 @@ public class ClockView extends View implements Runnable, SensorEventListener {
             mono.setTextSize(h * 0.042f);
             c.drawText("no weather data", l + w * 0.045f, t + h * 0.290f, monoDim);
             mono.setTextSize(h * 0.032f);
-            c.drawText("the host agent needs internet access",
-                    l + w * 0.045f, t + h * 0.345f, monoDim);
+            c.drawText("connect the Show to Wi-Fi", l + w * 0.045f, t + h * 0.345f, monoDim);
+            c.drawText("or run the host agent on the computer",
+                    l + w * 0.045f, t + h * 0.395f, monoDim);
             return;
         }
 
@@ -2111,9 +2115,17 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     }
 
     private WeatherData weatherData() {
-        JSONObject o = hostJson();
-        if (o == null) return null;
-        JSONObject wx = o.optJSONObject("weather");
+        JSONObject fromDevice = deviceWeather.cached();
+        JSONObject root = hostJson();
+        JSONObject fromHost = root == null ? null : root.optJSONObject("weather");
+
+        // Either source can be fresher: the device fetches on its own, while the
+        // PC can still push weather when the Show has no internet.
+        JSONObject wx = fromDevice;
+        if (fromHost != null
+                && (wx == null || fromHost.optLong("at", 0L) > wx.optLong("at", 0L))) {
+            wx = fromHost;
+        }
         if (wx == null) return null;
 
         long at = wx.optLong("at", 0L) * 1000L;

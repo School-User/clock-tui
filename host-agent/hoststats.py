@@ -244,6 +244,11 @@ def weather():
             "wind": f"{round(cur['wind_speed_10m'])} " + ("mph" if imperial else "km/h"),
             "days": days,
             "at": int(time.time()),
+            # The clock inherits these and can keep fetching weather with the
+            # PC off, using the same place and units configured here.
+            "lat": lat,
+            "lon": lon,
+            "units": units,
         }
         _weather["data"] = data
         _weather["at"] = time.time()

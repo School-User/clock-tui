@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="tui.clock"
-    android:versionCode="4"
-    android:versionName="1.3">
+    android:versionCode="5"
+    android:versionName="1.4">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="30" />
+
+    <!-- The weather page calls Open-Meteo directly so it keeps working when the
+         PC is off; everything else still lives on the device or the host agent. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Lift Do Not Disturb while an alarm rings, then restore it. Access is
          granted over adb by install.sh (`cmd notification allow_dnd`). -->
