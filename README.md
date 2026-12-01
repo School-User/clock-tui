@@ -19,6 +19,8 @@ any Android 10+ device where a kiosk display makes sense.
 └ FMT 12H · LOCAL                    1/7 CLOCK          18:13:27 ┘
 ```
 
+![Pages, volume keys and the agent monitor in motion](docs/demo.gif)
+
 **The device never touches the network.** A small Python agent on your computer
 fetches weather, music, lyrics, load averages and agent status, then pushes
 JSON to the clock over USB with `adb`. The clock only reads local files — which
