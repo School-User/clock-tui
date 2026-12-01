@@ -254,8 +254,16 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     @Override
     public void run() {
         persistClock();
+        if (cfg.saver && cfg.saverMin > 0) {
+            if (!saverOn && SystemClock.elapsedRealtime() - lastActiveAt >= cfg.saverMin * 60_000L) {
+                saverOn = true;
+            }
+        } else if (saverOn) {
+            saverOn = false;
+        }
         tickNight();
-        if (cfg.rotate > 0 && SystemClock.uptimeMillis() - pageAt >= cfg.rotate * 1000L) {
+        if (!saverOn && cfg.rotate > 0
+                && SystemClock.uptimeMillis() - pageAt >= cfg.rotate * 1000L) {
             shiftPage(1);
         }
         invalidate();
@@ -287,6 +295,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                wake();
                 if (nightOn) {
                     wakeAt = SystemClock.elapsedRealtime() + 20_000L;
                     invalidate();
@@ -332,6 +341,10 @@ public class ClockView extends View implements Runnable, SensorEventListener {
 
         cal.setTimeInMillis(now());
 
+        if (saverOn) {
+            drawSaver(c, w, h);
+            return;
+        }
         drawFrame(c, w, h, l, t, r, b);
         drawBorderText(c, w, h, l, r, t);
 
@@ -1013,6 +1026,9 @@ public class ClockView extends View implements Runnable, SensorEventListener {
 
     private long osdUntil;
     private long lastVolKey;
+    private long lastActiveAt = SystemClock.elapsedRealtime();
+    private boolean saverOn;
+    private static final float SAVER_BRIGHTNESS = 0.04f;
     private int osdPct = -1;              // optimistic level while the push lands
 
     /** Called for the physical volume buttons: nudge the PC's sink, show an OSD. */
@@ -1025,6 +1041,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
         int cur = osdPct >= 0 ? osdPct : (vol == null ? -1 : vol.optInt("pct", -1));
         if (cur >= 0) osdPct = Math.max(0, Math.min(100, cur + 5 * dir));
         osdUntil = now + 2000L;
+        wake();
         if (nightOn) wakeAt = now + 20_000L;
         sendCommand(dir > 0 ? "volup" : "voldown");
         invalidate();
@@ -1134,6 +1151,22 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
     }
 
+    /** Any real interaction cancels the screen saver and resets the idle timer. */
+    public void wake() {
+        lastActiveAt = SystemClock.elapsedRealtime();
+        if (saverOn) {
+            saverOn = false;
+            tickNight();
+            invalidate();
+        }
+    }
+
+    /** Test hook: pretend the screen has been idle long enough to sleep. */
+    public void forceIdle() {
+        lastActiveAt = SystemClock.elapsedRealtime()
+                - (Math.max(1, cfg.saverMin) * 60_000L + 1000L);
+    }
+
     /** Test hook: pretend the room is this bright for a minute. */
     public void overrideLux(float value) {
         lux = value;
@@ -1149,19 +1182,20 @@ public class ClockView extends View implements Runnable, SensorEventListener {
             nightOn = false;
         }
         float full = cfg.boost ? 1f : Math.max(0.2f, cfg.brightness / 100f);
-        if (!cfg.night) {
+        if (!cfg.night && !saverOn) {
             if (brightCur >= 0f) {           // hand brightness back to the activity
                 brightCur = -1f;
                 applyBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
             }
             return;
         }
-        if (lux >= 0f) {                     // hysteresis, so a lamp flicker is not a strobe
+        if (cfg.night && lux >= 0f) {        // hysteresis, so a lamp flicker is not a strobe
             if (nightOn && lux > cfg.nightLux * 1.6f) nightOn = false;
             else if (!nightOn && lux < cfg.nightLux) nightOn = true;
         }
         float target = nightOn ? Math.max(0.02f, cfg.nightLevel / 100f) : full;
-        if (SystemClock.elapsedRealtime() < wakeAt) target = full;
+        if (saverOn) target = SAVER_BRIGHTNESS;
+        else if (SystemClock.elapsedRealtime() < wakeAt) target = full;
         if (brightCur < 0f) brightCur = target;
         brightCur += (target - brightCur) * 0.3f;   // ~4 s fade
         if (Math.abs(target - brightCur) < 0.01f) brightCur = target;
@@ -1628,6 +1662,32 @@ public class ClockView extends View implements Runnable, SensorEventListener {
         if (o == null) return new String[]{label, "—"};
         String v = o.optString(key, "");
         return v.isEmpty() ? null : new String[]{label, v};
+    }
+
+    /** Minimal clock shown while the screen saver is running. */
+    private void drawSaver(Canvas c, int w, int h) {
+        int hh = cal.get(Calendar.HOUR_OF_DAY);
+        int mm = cal.get(Calendar.MINUTE);
+        String time;
+        if (cfg.h24) {
+            time = String.format(Locale.US, "%02d:%02d", hh, mm);
+        } else {
+            int h12 = hh % 12;
+            if (h12 == 0) h12 = 12;
+            time = String.format(Locale.US, "%d:%02d %s", h12, mm,
+                    cal.get(Calendar.AM_PM) == Calendar.PM ? "pm" : "am");
+        }
+        if (cfg.saverMode.equals("off")) {
+            return;                          // black; the backlight does the rest
+        }
+        monoBig.setTextSize(h * 0.30f);
+        float tw = monoBig.measureText(time);
+        c.drawText(time, (w - tw) / 2f, h * 0.56f, monoBig);
+
+        monoDim.setTextSize(h * 0.045f);
+        String date = dateFor(cfg.date.equals("off") ? "long" : cfg.date);
+        float dw = monoDim.measureText(date);
+        c.drawText(date, (w - dw) / 2f, h * 0.70f, monoDim);
     }
 
     private void drawStatus(Canvas c, int w, int h, float l, float r, float b, int id) {

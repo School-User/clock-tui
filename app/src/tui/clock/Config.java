@@ -32,6 +32,9 @@ public final class Config {
     public boolean night     = true;    // dim the panel when the room is dark
     public int     nightLux  = 20;      // ambient light below this = night
     public int     nightLevel = 18;     // brightness % while the room is dark
+    public boolean saver     = false;   // screensaver after a period of no input
+    public int     saverMin  = 5;       // idle minutes before it starts
+    public String  saverMode = "dim";   // dim (minimal clock) | off (black)
 
     /** config.json lives in the app's external files dir so adb can read it. */
     public static File file(Context ctx) {
@@ -76,6 +79,9 @@ public final class Config {
         c.night      = o.optBoolean("night", c.night);
         c.nightLux   = Math.max(1, Math.min(5000, o.optInt("nightLux", c.nightLux)));
         c.nightLevel = Math.max(2, Math.min(100, o.optInt("nightLevel", c.nightLevel)));
+        c.saver      = o.optBoolean("saver", c.saver);
+        c.saverMin   = Math.max(1, Math.min(240, o.optInt("saverMin", c.saverMin)));
+        c.saverMode  = oneOf(o.optString("saverMode", c.saverMode), "dim", "off");
         return c;
     }
 
@@ -100,6 +106,9 @@ public final class Config {
             o.put("night", night);
             o.put("nightLux", nightLux);
             o.put("nightLevel", nightLevel);
+            o.put("saver", saver);
+            o.put("saverMin", saverMin);
+            o.put("saverMode", saverMode);
             return o.toString();
         } catch (Exception e) {
             return "{}";

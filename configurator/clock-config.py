@@ -27,6 +27,8 @@ THEMES = ["green", "amber", "cyan", "mono"]
 THEME_LABELS = ["Phosphor green", "Amber", "Ice cyan", "Mono white"]
 DATES = ["long", "short", "iso", "off"]
 ROTATE = [0, 15, 30, 60]
+SAVER = ["dim", "off"]
+SAVER_LABELS = ["Dim clock", "Blank screen"]
 ROTATE_LABELS = ["Off — swipe only", "Every 15 s", "Every 30 s", "Every 60 s"]
 DATE_LABELS = [
     "Long — Monday, 30 November 2026",
@@ -77,6 +79,9 @@ DEFAULTS = {
     "night": True,
     "nightLux": 20,
     "nightLevel": 18,
+    "saver": False,
+    "saverMin": 5,
+    "saverMode": "dim",
 }
 
 CSS = b"""
@@ -265,6 +270,17 @@ class Window(Gtk.ApplicationWindow):
         preview.append(light_btn)
         field("Try it", preview)
 
+        section("SCREEN SAVER")
+        self.sw_saver = field("Dim after inactivity", switch(False))
+
+        self.sp_saver_min = Gtk.SpinButton.new_with_range(1, 240, 1)
+        self.sp_saver_min.set_value(5)
+        self.sp_saver_min.connect("value-changed", self._dirty)
+        field("Idle minutes", self.sp_saver_min)
+
+        self.dd_saver = field("Style", Gtk.DropDown(model=Gtk.StringList.new(SAVER_LABELS)))
+        self.dd_saver.connect("notify::selected", self._dirty)
+
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         buttons.set_margin_top(8)
         apply_btn = Gtk.Button(label="Apply to device")
@@ -419,6 +435,9 @@ class Window(Gtk.ApplicationWindow):
             "night": self.sw_night.get_active(),
             "nightLux": int(round(self.sp_night_lux.get_value())),
             "nightLevel": int(round(self.sc_night.get_value())),
+            "saver": self.sw_saver.get_active(),
+            "saverMin": int(round(self.sp_saver_min.get_value())),
+            "saverMode": SAVER[self.dd_saver.get_selected()],
         }
 
     def _cfg_to_widgets(self, cfg):
@@ -443,6 +462,9 @@ class Window(Gtk.ApplicationWindow):
         self.sw_night.set_active(bool(cfg.get("night", True)))
         self.sp_night_lux.set_value(float(cfg.get("nightLux", 20)))
         self.sc_night.set_value(float(cfg.get("nightLevel", 18)))
+        self.sw_saver.set_active(bool(cfg.get("saver", False)))
+        self.sp_saver_min.set_value(float(cfg.get("saverMin", 5)))
+        self.dd_saver.set_selected(pick(SAVER, cfg.get("saverMode", "dim")))
 
     # ------------------------------------------------------------------- adb
 

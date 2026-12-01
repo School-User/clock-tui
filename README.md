@@ -36,6 +36,8 @@ also means no accounts, no API keys on the device, and nothing to leak.
 - **AI agent monitor**: sees `opencode`, `claude`, `codex`, `freebuff`, … as
   sessions, with BUSY/DONE/IDLE state and a plaque when one finishes
 - **Night dimming** from the ambient light sensor, with tap-to-wake
+- **Screen saver** after a few idle minutes — a minimal dim clock (or a blank
+  screen), back on any touch
 - **Host stats**: CPU/MEM/GPU area charts with 5 minutes of history, plus load,
   disk, temperature, battery and network
 - **Custom pages** from the configurator: text, live metrics, or both
@@ -238,6 +240,7 @@ two `app-server` processes for one installation.
 - page toggles, auto-rotate, prev/next page buttons
 - brightness, max-brightness boost, **night dimming** (lux threshold, level,
   and *Preview dark/bright* to test it)
+- **screen saver**: idle minutes and style (dim clock / blank)
 - custom pages: title, monospace text, metric checkboxes
 - **Sync device clock** (root) and **Apply** / **Reload**
 
@@ -264,12 +267,15 @@ Everything lives in the app's external files dir and can be edited by hand:
  "weather":true,"music":true,"agents":true,"host":true,
  "calendar":true,"system":true,"rotate":0,"boost":false,
  "date":"long","theme":"green","brightness":100,
- "night":true,"nightLux":20,"nightLevel":18}
+ "night":true,"nightLux":20,"nightLevel":18,
+ "saver":true,"saverMin":5,"saverMode":"dim"}
 ```
 
 `date`: `long|short|iso|off` · `theme`: `green|amber|cyan|mono` ·
 `rotate`: seconds, 0 = off · `brightness`: `20..100` · `night`: dim in the dark ·
-`nightLux`: threshold in lux · `nightLevel`: brightness % at night.
+`nightLux`: threshold in lux · `nightLevel`: brightness % at night ·
+`saver`: enable the screen saver · `saverMin`: idle minutes before it starts ·
+`saverMode`: `dim` (minimal clock) or `off` (blank).
 
 Settings can also be pushed without the GUI — base64 JSON in an intent extra:
 
@@ -307,6 +313,22 @@ adb shell am start -n tui.clock/.MainActivity --ei lux 5      # fake dark, 60 s
 adb shell am start -n tui.clock/.MainActivity --ei lux 600    # fake bright
 adb shell cat /sys/class/leds/lcd-backlight/brightness         # watch it move
 ```
+
+### Screen saver
+
+After `saverMin` minutes without a touch, a page change from outside or a
+volume-key press, the clock fades to 4 % brightness and shows only the time and
+date — no frame, no status bar, no scanlines:
+
+```
+                    6:56 pm
+              Monday, 30 November 2026
+```
+
+`saverMode: "off"` keeps the screen black instead (still lit at 4 %, since a
+regular app cannot power the panel down). Any touch, volume key or
+`--ei page_delta` wakes it, and the normal night/brightness logic takes over
+again. Auto-rotate is paused while the saver runs.
 
 ## Brightness
 
@@ -371,6 +393,7 @@ Useful test hooks:
 ```bash
 adb shell am start -n tui.clock/.MainActivity --ei page_delta 1   # next page
 adb shell am start -n tui.clock/.MainActivity --ei lux 5          # fake sensor
+adb shell am start -n tui.clock/.MainActivity --ei idle 1         # force the saver
 adb shell am start -n tui.clock/.MainActivity --es c64 "$B64"     # push config
 adb logcat -s clock.tui                                           # lux readings
 ```

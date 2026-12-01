@@ -18,6 +18,8 @@ public class MainActivity extends Activity {
     private static final String EXTRA_PAGE_DELTA = "page_delta";
     /** Testing hook: pretend the room is this bright for a minute. */
     private static final String EXTRA_LUX = "lux";
+    /** Testing hook: force the screen saver on. */
+    private static final String EXTRA_IDLE = "idle";
 
     private ClockView clock;
     private Config cfg;
@@ -48,6 +50,7 @@ public class MainActivity extends Activity {
         applyBrightness();
         shiftFromIntent(getIntent());
         applyDebugLux(getIntent());
+        applyDebugIdle(getIntent());
         hideBars();
     }
 
@@ -62,11 +65,19 @@ public class MainActivity extends Activity {
         }
         shiftFromIntent(intent);
         applyDebugLux(intent);
+        applyDebugIdle(intent);
+    }
+
+    private void applyDebugIdle(Intent intent) {
+        if (intent == null || clock == null || !intent.hasExtra(EXTRA_IDLE)) return;
+        clock.forceIdle();
+        intent.removeExtra(EXTRA_IDLE);
     }
 
     private void applyDebugLux(Intent intent) {
         if (intent == null || clock == null || !intent.hasExtra(EXTRA_LUX)) return;
         clock.overrideLux(intent.getIntExtra(EXTRA_LUX, 0));
+        clock.wake();
         intent.removeExtra(EXTRA_LUX);
     }
 
@@ -89,6 +100,7 @@ public class MainActivity extends Activity {
     private void shiftFromIntent(Intent intent) {
         if (intent == null || clock == null) return;
         if (intent.hasExtra(EXTRA_PAGE_DELTA)) {
+            clock.wake();
             clock.shiftPage(intent.getIntExtra(EXTRA_PAGE_DELTA, 0));
             intent.removeExtra(EXTRA_PAGE_DELTA);
         }
