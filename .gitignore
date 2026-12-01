@@ -1,0 +1,23 @@
+# build output
+build/
+*.apk
+*.aab
+
+# local snapshots (config, APK, personal pages)
+backups/
+
+# signing material
+*.keystore
+*.jks
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
+*~

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=clock.tui Configurator
+Comment=Configure the clock running on the Echo Show
+Exec=python3 @PROJECT@/configurator/clock-config.py
+Icon=preferences-system
+Terminal=false
+Categories=Utility;Settings;
+Keywords=clock;android;adb;config;

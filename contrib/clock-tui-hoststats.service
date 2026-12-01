@@ -1,0 +1,14 @@
+[Unit]
+Description=clock.tui host agent (pushes this PC's stats to the clock)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 @PROJECT@/host-agent/hoststats.py
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=default.target
