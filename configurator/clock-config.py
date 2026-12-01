@@ -8,6 +8,8 @@ pushes new settings into the running clock via a base64 intent extra.
 import base64
 import json
 import os
+import re
+import shutil
 import subprocess
 import threading
 import time
@@ -22,6 +24,8 @@ APP_ID = "tui.clock.Configurator"
 REMOTE = "/sdcard/Android/data/tui.clock/files/config.json"
 ACTIVITY = "tui.clock/.MainActivity"
 PAGES_REMOTE = "/sdcard/Android/data/tui.clock/files/pages.json"
+MACROS_PATH = os.path.expanduser("~/.config/clock-tui/macros.json")
+MACROS_MAX = 8
 
 THEMES = ["green", "amber", "cyan", "mono"]
 THEME_LABELS = ["Phosphor green", "Amber", "Ice cyan", "Mono white"]
@@ -101,8 +105,51 @@ window { background: #0f0f13; }
 .statkey { font-family: monospace; font-size: 11px; color: #7c7c90; }
 .statval { font-family: monospace; font-size: 12px; color: #d2d2de; }
 .pagecard { background: #1c1c23; border: 1px solid #2a2a33; border-radius: 8px; padding: 8px; }
+.mono { font-family: monospace; }
 label { color: #d6d6e2; }
 """
+
+
+def load_macros(path=MACROS_PATH):
+    """Read macros.json (label + command pairs), or [] when it is absent."""
+    with open(path, "r", encoding="utf-8") as fh:
+        raw = json.load(fh)
+    if not isinstance(raw, dict):
+        raise ValueError("expected a JSON object at the top level")
+    macros = []
+    for item in (raw.get("macros") or [])[:MACROS_MAX]:
+        if isinstance(item, dict):
+            macros.append({
+                "label": str(item.get("label") or ""),
+                "cmd": str(item.get("cmd") or ""),
+            })
+    return macros
+
+
+def save_macros(macros, path=MACROS_PATH):
+    """Write the macro list atomically, keeping any unrelated top-level keys."""
+    existing = {}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                existing = data
+            else:
+                raise ValueError("not an object")
+        except Exception:
+            # Never silently destroy a hand-edited file we could not parse.
+            try:
+                shutil.copyfile(path, path + ".bak")
+            except OSError:
+                pass
+    existing["macros"] = macros
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(existing, fh, indent=2)
+        fh.write("\n")
+    os.replace(tmp, path)
 
 
 def adb(serial, args, timeout=12):
@@ -140,6 +187,7 @@ class Window(Gtk.ApplicationWindow):
         self._timer = None
         self.page_editors = []
         self.pages_loaded = False
+        self.macro_editor = None
 
         root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
         for side in ("top", "bottom", "start", "end"):
@@ -308,6 +356,21 @@ class Window(Gtk.ApplicationWindow):
         test_alarm.connect("clicked", lambda *_: self.preview_alarm())
         field("Try it", test_alarm)
 
+        section("MACRO BUTTONS")
+        macro_hint = Gtk.Label(
+            label="Up to eight buttons that run commands on this PC. "
+                  "The clock only ever sees the labels.",
+            xalign=0.0,
+        )
+        macro_hint.add_css_class("sub")
+        macro_hint.set_wrap(True)
+        grid.attach(macro_hint, 0, self._row, 2, 1)
+        self._row += 1
+        edit_macros = Gtk.Button(label="Edit macro buttons…")
+        edit_macros.connect("clicked", lambda *_: self.edit_macros())
+        grid.attach(edit_macros, 0, self._row, 2, 1)
+        self._row += 1
+
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         buttons.set_margin_top(8)
         apply_btn = Gtk.Button(label="Apply to device")
@@ -430,6 +493,14 @@ class Window(Gtk.ApplicationWindow):
             self._say("Alarm ringing on the device — press STOP there.")
         else:
             self._say("Test failed.", error=True)
+
+    def edit_macros(self):
+        """Open the macro editor; it edits this PC's macros.json directly."""
+        if self.macro_editor is not None and self.macro_editor.get_visible():
+            self.macro_editor.present()
+            return
+        self.macro_editor = MacroEditor(self)
+        self.macro_editor.present()
 
     def remove_page(self, editor):
         if editor in self.page_editors:
@@ -801,6 +872,177 @@ class PageEditor(Gtk.Box):
             "text": [line.rstrip() for line in text.splitlines()],
             "metrics": [k for k, cb in self.checks.items() if cb.get_active()],
         }
+
+
+class MacroRow(Gtk.Box):
+    """One label + command pair."""
+
+    def __init__(self, editor, label="", cmd=""):
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.add_css_class("pagecard")
+
+        self.label_entry = Gtk.Entry()
+        self.label_entry.set_placeholder_text("LABEL")
+        self.label_entry.set_max_length(20)
+        self.label_entry.set_width_chars(14)
+        self.label_entry.set_text(label or "")
+
+        self.cmd_entry = Gtk.Entry()
+        self.cmd_entry.set_placeholder_text("command to run on this PC")
+        self.cmd_entry.set_hexpand(True)
+        self.cmd_entry.add_css_class("mono")
+        self.cmd_entry.set_text(cmd or "")
+
+        remove = Gtk.Button(label="Remove")
+        remove.connect("clicked", lambda *_: editor.remove_row(self))
+
+        self.append(self.label_entry)
+        self.append(self.cmd_entry)
+        self.append(remove)
+
+    def data(self):
+        return {
+            "label": self.label_entry.get_text().strip()[:20],
+            "cmd": self.cmd_entry.get_text().strip(),
+        }
+
+
+class MacroEditor(Gtk.Window):
+    """Edit ~/.config/clock-tui/macros.json; the host agent picks it up live."""
+
+    def __init__(self, parent):
+        super().__init__(transient_for=parent, modal=True, title="Macro buttons")
+        self.parent_window = parent
+        self.set_default_size(860, 560)
+        self.rows = []
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{side}")(18)
+        self.set_child(root)
+
+        title = Gtk.Label(label="Macro buttons", xalign=0.0)
+        title.add_css_class("title")
+        sub = Gtk.Label(
+            label="Each button runs a shell command on this computer (in your "
+                  "home folder). The clock only receives the labels, so it can "
+                  "never choose what runs. Up to eight macros; edits apply as "
+                  "soon as you save.",
+            xalign=0.0,
+        )
+        sub.add_css_class("sub")
+        sub.set_wrap(True)
+        root.append(title)
+        root.append(sub)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_vexpand(True)
+        self.rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scroller.set_child(self.rows_box)
+        root.append(scroller)
+
+        self.add_btn = Gtk.Button(label="+ Add macro")
+        self.add_btn.connect("clicked", lambda *_: self.add_row())
+        root.append(self.add_btn)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.status = Gtk.Label(label="", xalign=0.0)
+        self.status.add_css_class("status")
+        self.status.set_hexpand(True)
+        self.status.set_wrap(True)
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda *_: self.close())
+        save = Gtk.Button(label="Save macros")
+        save.add_css_class("suggested-action")
+        save.connect("clicked", lambda *_: self.save())
+        footer.append(self.status)
+        footer.append(cancel)
+        footer.append(save)
+        root.append(footer)
+
+        key = Gtk.EventControllerKey()
+        key.connect("key-pressed", self._on_key)
+        self.add_controller(key)
+
+        try:
+            macros = load_macros()
+        except FileNotFoundError:
+            macros = []
+        except Exception as exc:
+            macros = []
+            self._say(f"Could not read macros.json: {exc}", error=True)
+        for macro in macros:
+            self.add_row(macro.get("label", ""), macro.get("cmd", ""))
+        if not macros:
+            self.add_row()
+        if self.rows:
+            self.rows[0].label_entry.grab_focus()
+
+    def _on_key(self, _controller, keyval, _keycode, _state):
+        if keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def add_row(self, label="", cmd=""):
+        if len(self.rows) >= MACROS_MAX:
+            return None
+        row = MacroRow(self, label, cmd)
+        self.rows.append(row)
+        self.rows_box.append(row)
+        self._update_add_button()
+        return row
+
+    def remove_row(self, row):
+        if row in self.rows:
+            self.rows.remove(row)
+        self.rows_box.remove(row)
+        self._update_add_button()
+
+    def _update_add_button(self):
+        full = len(self.rows) >= MACROS_MAX
+        self.add_btn.set_sensitive(not full)
+        self.add_btn.set_tooltip_text(
+            "Eight macros is the maximum." if full else None
+        )
+
+    def save(self):
+        macros = []
+        seen = set()
+        for index, row in enumerate(self.rows):
+            data = row.data()
+            label = data["label"] or f"MACRO {index + 1}"
+            cmd = data["cmd"]
+            if not cmd:
+                self._say(f"“{label}” has no command.", error=True)
+                row.cmd_entry.grab_focus()
+                return
+            slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or f"m{index}"
+            if slug in seen:
+                self._say(f"Two macros use the label “{label}” — labels must be unique.",
+                          error=True)
+                row.label_entry.grab_focus()
+                return
+            seen.add(slug)
+            macros.append({"label": label[:20], "cmd": cmd})
+        try:
+            save_macros(macros)
+        except Exception as exc:
+            self._say(f"Could not save: {exc}", error=True)
+            return
+        self.parent_window._say(
+            f"Saved {len(macros)} macro button(s) — the clock updates in a moment.",
+            ok=True,
+        )
+        self.close()
+
+    def _say(self, text, error=False):
+        self.status.set_text(text)
+        self.status.remove_css_class("error")
+        self.status.remove_css_class("ok")
+        if error:
+            self.status.add_css_class("error")
 
 
 class App(Gtk.Application):

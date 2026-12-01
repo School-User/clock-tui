@@ -223,6 +223,13 @@ labels; the device sends back an id, and the *PC* looks up the command — so th
 clock can never dictate what runs. Commands start detached (own session, cwd
 `$HOME`), survive the agent, and their output is discarded.
 
+The configurator can edit this file for you: **MACRO BUTTONS → Edit macro
+buttons…** opens a label/command list with add and remove. It rejects empty
+commands and duplicate labels, saves atomically, and keeps an unparseable file
+as `macros.json.bak` before replacing it.
+
+![Macro editor](docs/macros-editor.png)
+
 Handy for window managers too: `hyprctl dispatch workspace 3`,
 `hyprctl dispatch fullscreen 1`, `systemctl suspend`, `playerctl next`, or a
 `notify-send` test. Keep destructive commands out of the first eight.
@@ -283,6 +290,8 @@ two `app-server` processes for one installation.
 - **screen saver**: idle minutes and style (dim clock / blank)
 - **timers page** toggle, daily **alarm** time, and *Test alarm now*
 - custom pages: title, monospace text, metric checkboxes
+- **macro button editor**: add, remove and validate the buttons in
+  `~/.config/clock-tui/macros.json`
 - **Sync device clock** (root) and **Apply** / **Reload**
 
 Run it with `python3 configurator/clock-config.py` or from the menu.
