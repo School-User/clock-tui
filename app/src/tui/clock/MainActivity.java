@@ -20,6 +20,10 @@ public class MainActivity extends Activity {
     private static final String EXTRA_LUX = "lux";
     /** Testing hook: force the screen saver on. */
     private static final String EXTRA_IDLE = "idle";
+    /** Testing hook: ring the alarm now. */
+    private static final String EXTRA_ALARM = "alarm";
+    /** Testing hook: show the timer-done takeover for this many minutes. */
+    private static final String EXTRA_TIMER = "timer";
 
     private ClockView clock;
     private Config cfg;
@@ -51,6 +55,8 @@ public class MainActivity extends Activity {
         shiftFromIntent(getIntent());
         applyDebugLux(getIntent());
         applyDebugIdle(getIntent());
+        applyDebugAlarm(getIntent());
+        applyDebugTimer(getIntent());
         hideBars();
     }
 
@@ -66,6 +72,20 @@ public class MainActivity extends Activity {
         shiftFromIntent(intent);
         applyDebugLux(intent);
         applyDebugIdle(intent);
+        applyDebugAlarm(intent);
+        applyDebugTimer(intent);
+    }
+
+    private void applyDebugAlarm(Intent intent) {
+        if (intent == null || clock == null || !intent.hasExtra(EXTRA_ALARM)) return;
+        clock.forceAlarm();
+        intent.removeExtra(EXTRA_ALARM);
+    }
+
+    private void applyDebugTimer(Intent intent) {
+        if (intent == null || clock == null || !intent.hasExtra(EXTRA_TIMER)) return;
+        clock.forceTimerDone(intent.getIntExtra(EXTRA_TIMER, 5));
+        intent.removeExtra(EXTRA_TIMER);
     }
 
     private void applyDebugIdle(Intent intent) {

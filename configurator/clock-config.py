@@ -72,6 +72,9 @@ DEFAULTS = {
     "music": True,
     "agents": True,
     "macros": True,
+    "timers": True,
+    "alarmOn": False,
+    "alarm": "06:30",
     "boost": False,
     "rotate": 0,
     "date": "long",
@@ -215,6 +218,7 @@ class Window(Gtk.ApplicationWindow):
         self.sw_music = field("Music page (now playing)", switch(True))
         self.sw_agents = field("Agents page (AI sessions)", switch(True))
         self.sw_macros = field("Macros page (tap buttons)", switch(True))
+        self.sw_timers = field("Timers page (countdowns)", switch(True))
         self.sw_host = field("Host page (this PC's stats)", switch(True))
         self.sw_cal = field("Calendar page", switch(True))
         self.sw_sys = field("System page", switch(True))
@@ -282,6 +286,27 @@ class Window(Gtk.ApplicationWindow):
 
         self.dd_saver = field("Style", Gtk.DropDown(model=Gtk.StringList.new(SAVER_LABELS)))
         self.dd_saver.connect("notify::selected", self._dirty)
+
+        section("ALARM")
+        self.sw_alarm = field("Wake-up alarm (daily)", switch(False))
+
+        alarm_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.sp_alarm_h = Gtk.SpinButton.new_with_range(0, 23, 1)
+        self.sp_alarm_h.set_value(6)
+        self.sp_alarm_h.set_width_chars(2)
+        self.sp_alarm_h.connect("value-changed", self._dirty)
+        self.sp_alarm_m = Gtk.SpinButton.new_with_range(0, 59, 1)
+        self.sp_alarm_m.set_value(30)
+        self.sp_alarm_m.set_width_chars(2)
+        self.sp_alarm_m.connect("value-changed", self._dirty)
+        alarm_box.append(self.sp_alarm_h)
+        alarm_box.append(Gtk.Label(label=":"))
+        alarm_box.append(self.sp_alarm_m)
+        field("Time (24-hour)", alarm_box)
+
+        test_alarm = Gtk.Button(label="Test alarm now")
+        test_alarm.connect("clicked", lambda *_: self.preview_alarm())
+        field("Try it", test_alarm)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         buttons.set_margin_top(8)
@@ -394,6 +419,18 @@ class Window(Gtk.ApplicationWindow):
         else:
             self._say("Preview failed.", error=True)
 
+    def preview_alarm(self):
+        """Ring the alarm on the device now (no waiting until morning)."""
+        if not self.serial:
+            self._say("No device connected.", error=True)
+            return
+        r = adb(self.serial, ["shell", "am", "start", "-n", ACTIVITY,
+                              "--ei", "alarm", "1"])
+        if r.returncode == 0:
+            self._say("Alarm ringing on the device — press STOP there.")
+        else:
+            self._say("Test failed.", error=True)
+
     def remove_page(self, editor):
         if editor in self.page_editors:
             self.page_editors.remove(editor)
@@ -430,6 +467,9 @@ class Window(Gtk.ApplicationWindow):
             "music": self.sw_music.get_active(),
             "agents": self.sw_agents.get_active(),
             "macros": self.sw_macros.get_active(),
+            "timers": self.sw_timers.get_active(),
+            "alarmOn": self.sw_alarm.get_active(),
+            "alarm": f"{int(self.sp_alarm_h.get_value()):02d}:{int(self.sp_alarm_m.get_value()):02d}",
             "rotate": ROTATE[self.dd_rotate.get_selected()],
             "date": DATES[self.dd_date.get_selected()],
             "theme": THEMES[self.dd_theme.get_selected()],
@@ -457,6 +497,14 @@ class Window(Gtk.ApplicationWindow):
         self.sw_music.set_active(bool(cfg.get("music", True)))
         self.sw_agents.set_active(bool(cfg.get("agents", True)))
         self.sw_macros.set_active(bool(cfg.get("macros", True)))
+        self.sw_timers.set_active(bool(cfg.get("timers", True)))
+        self.sw_alarm.set_active(bool(cfg.get("alarmOn", False)))
+        try:
+            ah, am = [int(x) for x in str(cfg.get("alarm", "06:30")).split(":")[:2]]
+        except Exception:
+            ah, am = 6, 30
+        self.sp_alarm_h.set_value(float(ah))
+        self.sp_alarm_m.set_value(float(am))
         self.sw_host.set_active(bool(cfg.get("host", True)))
         self.sw_cal.set_active(bool(cfg.get("calendar", True)))
         self.sw_sys.set_active(bool(cfg.get("system", True)))

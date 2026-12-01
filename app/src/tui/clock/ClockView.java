@@ -2,6 +2,7 @@ package tui.clock;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -15,6 +16,8 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -79,6 +82,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     private static final int PAGE_MUSIC = 5;
     private static final int PAGE_AGENTS = 6;
     private static final int PAGE_MACROS = 7;
+    private static final int PAGE_TIMERS = 8;
     private static final int USER_PAGE_BASE = 100;
 
     private final Paint block = new Paint();
@@ -89,6 +93,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     private final Paint mono = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint monoDim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint monoBig = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint monoBright = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint title = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cursor = new Paint();
     private final Paint cut = new Paint();
@@ -136,6 +141,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
         mono.setTypeface(tf);
         monoDim.setTypeface(tf);
         monoBig.setTypeface(tfb);
+        monoBright.setTypeface(tfb);
         title.setTypeface(tfb);
 
         frame.setStyle(Paint.Style.STROKE);
@@ -207,6 +213,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
 
     /** Swap in new settings and repaint. */
     public void setConfig(Config c) {
+        String prevAlarm = cfg.alarm;
         cfg = c;
         int[] p = THEMES[themeIndex(c.theme)].clone();
         if (c.boost) {
@@ -226,6 +233,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
         mono.setColor(p[3]);
         monoDim.setColor(p[2]);
         monoBig.setColor(p[3]);
+        monoBright.setColor(bright);
         title.setColor(bright);
         cursor.setColor(bright);
         cut.setColor(bg);
@@ -241,6 +249,13 @@ public class ClockView extends View implements Runnable, SensorEventListener {
 
         setBackgroundColor(bg);
         page = Math.max(0, Math.min(page, pages().size() - 1));
+        if (!c.alarmOn) {
+            snoozeAt = 0;
+            if (alarmRinging) dismissAlarm();
+        } else if (!c.alarm.equals(prevAlarm)) {
+            alarmDay = -1;                   // a new time may still fire today
+            snoozeAt = 0;
+        }
         invalidate();
     }
 
@@ -255,6 +270,15 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     @Override
     public void run() {
         persistClock();
+        cal.setTimeInMillis(now());
+        tickTimers();
+        tickAlarm();
+        tickSound();
+        boolean takeover = alarmRinging || timerDone;
+        if (takeover) {
+            saverOn = false;                 // an alarm always beats the screen saver
+            lastActiveAt = SystemClock.elapsedRealtime();
+        }
         if (cfg.saver && cfg.saverMin > 0) {
             if (!saverOn && SystemClock.elapsedRealtime() - lastActiveAt >= cfg.saverMin * 60_000L) {
                 saverOn = true;
@@ -263,7 +287,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
             saverOn = false;
         }
         tickNight();
-        if (!saverOn && cfg.rotate > 0
+        if (!takeover && !saverOn && cfg.rotate > 0
                 && SystemClock.uptimeMillis() - pageAt >= cfg.rotate * 1000L) {
             shiftPage(1);
         }
@@ -288,6 +312,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     @Override
     protected void onDetachedFromWindow() {
         if (sensors != null) sensors.unregisterListener(this);
+        stopSound();
         handler.removeCallbacks(this);
         super.onDetachedFromWindow();
     }
@@ -311,13 +336,16 @@ public class ClockView extends View implements Runnable, SensorEventListener {
                     float dx = e.getX() - downX;
                     float dy = e.getY() - downY;
                     long held = SystemClock.uptimeMillis() - downAt;
-                    if (held < 1200 && Math.abs(dx) > getHeight() * 0.10f
+                    if (alarmRinging || timerDone) {
+                        tapOverlay(e.getX(), e.getY());
+                    } else if (held < 1200 && Math.abs(dx) > getHeight() * 0.10f
                             && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                         shiftPage(dx < 0 ? 1 : -1);
                     } else if (held < 800 && Math.abs(dx) < getWidth() * 0.04f
                             && Math.abs(dy) < getHeight() * 0.05f) {
                         tapControls(e.getX(), e.getY());
                         tapMacros(e.getX(), e.getY());
+                        tapTimers(e.getX(), e.getY());
                     }
                 }
                 armed = false;
@@ -343,6 +371,14 @@ public class ClockView extends View implements Runnable, SensorEventListener {
 
         cal.setTimeInMillis(now());
 
+        if (alarmRinging || timerDone) {
+            drawFrame(c, w, h, l, t, r, b);
+            drawBorderText(c, w, h, l, r, t);
+            if (alarmRinging) drawAlarmOverlay(c, w, h, l, t, r, b);
+            else drawTimerDoneOverlay(c, w, h, l, t, r, b);
+            drawScanlines(c, w, h);
+            return;
+        }
         if (saverOn) {
             drawSaver(c, w, h);
             return;
@@ -371,6 +407,8 @@ public class ClockView extends View implements Runnable, SensorEventListener {
             drawAgentsPage(c, w, h, l, t, r, b);
         } else if (id == PAGE_MACROS) {
             drawMacrosPage(c, w, h, l, t, r, b);
+        } else if (id == PAGE_TIMERS) {
+            drawTimersPage(c, w, h, l, t, r, b);
         } else if (id == PAGE_HOST) {
             drawHostPage(c, w, h, l, t, r, b);
         } else {
@@ -407,6 +445,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
         String tty = cfg.h24
                 ? "tty1  24h "
                 : (cal.get(Calendar.AM_PM) == Calendar.PM ? "tty1  12h pm " : "tty1  12h am ");
+        if (cfg.alarmOn) tty += "\u00B7 AL " + alarmText() + " ";
         float tyx = r - w * 0.020f - monoDim.measureText(tty);
         c.drawRect(tyx - h * 0.010f, t - monoDim.getTextSize() * 0.62f,
                 tyx + monoDim.measureText(tty) + h * 0.010f,
@@ -867,6 +906,476 @@ public class ClockView extends View implements Runnable, SensorEventListener {
         }
     }
 
+    // -------------------------------------------------------------- timers
+
+    private static final class Timer {
+        final long end;                  // elapsedRealtime deadline
+        final int minutes;
+
+        Timer(long end, int minutes) {
+            this.end = end;
+            this.minutes = minutes;
+        }
+    }
+
+    private long timerLeft(Timer t) {
+        return Math.max(0L, t.end - SystemClock.elapsedRealtime());
+    }
+
+    private static String fmtLeft(long ms) {
+        long s = (ms + 999L) / 1000L;
+        long hh = s / 3600L, mm = (s % 3600L) / 60L, ss = s % 60L;
+        return hh > 0
+                ? String.format(Locale.US, "%d:%02d:%02d", hh, mm, ss)
+                : String.format(Locale.US, "%02d:%02d", mm, ss);
+    }
+
+    private Timer nearestTimer() {
+        Timer best = null;
+        for (Timer t : timers) {
+            if (best == null || t.end < best.end) best = t;
+        }
+        return best;
+    }
+
+    private void addTimer(int minutes) {
+        if (timers.size() >= MAX_TIMERS) return;
+        timers.add(new Timer(SystemClock.elapsedRealtime() + minutes * 60_000L, minutes));
+        timers.sort((a, b) -> Long.compare(a.end, b.end));
+        invalidate();
+    }
+
+    private void tickTimers() {
+        long e = SystemClock.elapsedRealtime();
+        boolean expired = false;
+        for (java.util.Iterator<Timer> it = timers.iterator(); it.hasNext(); ) {
+            Timer t = it.next();
+            if (e < t.end) continue;
+            it.remove();
+            if (!timerDone) {
+                timerDone = true;
+                timerDoneMin = t.minutes;
+                timerDoneAt = e;
+                expired = true;
+            }
+        }
+        if (expired) {
+            lastBeepAt = 0L;
+            wake();
+            ensureTone();
+            Log.d("clock.tui", "timer done: " + timerDoneMin + " min");
+            invalidate();
+        }
+    }
+
+    private void dismissTimer() {
+        timerDone = false;
+        stopSound();
+        lastActiveAt = SystemClock.elapsedRealtime();
+        invalidate();
+    }
+
+    private void moreTimer() {
+        timerDone = false;
+        stopSound();
+        addTimer(5);
+        lastActiveAt = SystemClock.elapsedRealtime();
+        invalidate();
+    }
+
+    /** Test hook: show the timer-finished takeover for N minutes. */
+    public void forceTimerDone(int minutes) {
+        timerDone = true;
+        timerDoneMin = Math.max(1, Math.min(240, minutes));
+        timerDoneAt = SystemClock.elapsedRealtime();
+        lastBeepAt = 0L;
+        wake();
+        ensureTone();
+        invalidate();
+    }
+
+    private void tickAlarm() {
+        long e = SystemClock.elapsedRealtime();
+        if (!cfg.alarmOn) {
+            snoozeAt = 0L;
+            return;
+        }
+        if (snoozeAt > 0L) {
+            if (e >= snoozeAt) {
+                snoozeAt = 0L;
+                startAlarm();
+            }
+            return;
+        }
+        if (alarmRinging) return;
+        int hh = cal.get(Calendar.HOUR_OF_DAY);
+        int mm = cal.get(Calendar.MINUTE);
+        String hm = String.format(Locale.US, "%02d:%02d", hh, mm);
+        int day = cal.get(Calendar.YEAR) * 400 + cal.get(Calendar.DAY_OF_YEAR);
+        if (hm.equals(cfg.alarm) && day != alarmDay) startAlarm();
+    }
+
+    private void startAlarm() {
+        alarmRinging = true;
+        alarmStartedAt = SystemClock.elapsedRealtime();
+        alarmDay = cal.get(Calendar.YEAR) * 400 + cal.get(Calendar.DAY_OF_YEAR);
+        lastBeepAt = 0L;
+        saverOn = false;
+        wake();
+        ensureTone();
+        Log.d("clock.tui", "alarm ringing");
+        invalidate();
+    }
+
+    private void dismissAlarm() {
+        alarmRinging = false;
+        snoozeAt = 0L;
+        stopSound();
+        lastActiveAt = SystemClock.elapsedRealtime();
+        invalidate();
+    }
+
+    private void snoozeAlarm() {
+        alarmRinging = false;
+        snoozeAt = SystemClock.elapsedRealtime() + 9 * 60_000L;
+        alarmDay = cal.get(Calendar.YEAR) * 400 + cal.get(Calendar.DAY_OF_YEAR);
+        stopSound();
+        lastActiveAt = SystemClock.elapsedRealtime();
+        Log.d("clock.tui", "alarm snoozed 9 min");
+        invalidate();
+    }
+
+    /** Test hook: ring the alarm now. */
+    public void forceAlarm() {
+        cal.setTimeInMillis(now());
+        startAlarm();
+    }
+
+    private void ensureTone() {
+        if (tone != null) return;
+        try {
+            allowThroughDnd();           // first: it may re-apply the stream volume
+            AudioManager am = (AudioManager) getContext()
+                    .getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                if (prevAlarmVol < 0) {
+                    prevAlarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM);
+                }
+                am.setStreamVolume(AudioManager.STREAM_ALARM,
+                        am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
+            }
+            tone = new ToneGenerator(AudioManager.STREAM_ALARM, 100);
+        } catch (Exception e) {
+            Log.w("clock.tui", "alarm tone unavailable: " + e);
+            tone = null;
+        }
+    }
+
+    private void beep() {
+        if (tone == null) return;
+        try {
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 900);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopSound() {
+        if (tone != null) {
+            try {
+                tone.stopTone();
+                tone.release();
+            } catch (Exception ignored) {
+            }
+            tone = null;
+        }
+        restoreDnd();
+        if (prevAlarmVol >= 0) {
+            try {
+                AudioManager am = (AudioManager) getContext()
+                        .getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) am.setStreamVolume(AudioManager.STREAM_ALARM, prevAlarmVol, 0);
+            } catch (Exception ignored) {
+            }
+            prevAlarmVol = -1;
+        }
+    }
+
+    /**
+     * The Show may sit in total-silence DND, which mutes even the alarm stream.
+     * Switch the interruption filter to alarms-only while we ring, and put the
+     * previous filter back afterwards. Needs ACCESS_NOTIFICATION_POLICY, granted
+     * once with `adb shell cmd notification allow_dnd tui.clock`.
+     */
+    private void allowThroughDnd() {
+        try {
+            NotificationManager nm = (NotificationManager) getContext()
+                    .getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null || !nm.isNotificationPolicyAccessGranted()) {
+                Log.w("clock.tui", "no DND access: alarm may be silent");
+                return;
+            }
+            int cur = nm.getCurrentInterruptionFilter();
+            if (cur == NotificationManager.INTERRUPTION_FILTER_ALARMS
+                    || cur == NotificationManager.INTERRUPTION_FILTER_ALL) return;
+            prevFilter = cur;
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS);
+            Log.d("clock.tui", "DND lifted for alarm (was " + cur + ")");
+        } catch (Exception e) {
+            Log.w("clock.tui", "could not lift DND: " + e);
+            prevFilter = -1;
+        }
+    }
+
+    private void restoreDnd() {
+        if (prevFilter < 0) return;
+        try {
+            NotificationManager nm = (NotificationManager) getContext()
+                    .getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && nm.isNotificationPolicyAccessGranted()) {
+                nm.setInterruptionFilter(prevFilter);
+                Log.d("clock.tui", "DND restored to " + prevFilter);
+            }
+        } catch (Exception e) {
+            Log.w("clock.tui", "could not restore DND: " + e);
+        }
+        prevFilter = -1;
+    }
+
+    /** Repeat the chime while a timer is finished or an alarm is ringing. */
+    private void tickSound() {
+        long e = SystemClock.elapsedRealtime();
+        if (alarmRinging) {
+            if (e - alarmStartedAt >= 10 * 60_000L) {   // don't ring all day
+                stopSound();
+                return;
+            }
+            if (e - lastBeepAt >= 2000L) {
+                beep();
+                lastBeepAt = e;
+            }
+            return;
+        }
+        if (timerDone && e - timerDoneAt < 5 * 60_000L) {
+            long since = e - timerDoneAt;
+            long gap = since < 5000L ? 1400L : 15000L;
+            if (e - lastBeepAt >= gap) {
+                beep();
+                lastBeepAt = e;
+            }
+            return;
+        }
+        if (tone != null) stopSound();            // dismissed or quiet now
+    }
+
+    private void layoutTimers(int w, int h, float l, float t, float r, float b) {
+        float pad = w * 0.045f;
+        float gap = w * 0.025f;
+        float split = l + pad + (r - l - pad * 2f) * 0.52f;
+        float top = t + h * 0.255f;
+        float rowH = h * 0.105f;
+        float vgap = h * 0.022f;
+        float cellW = (split - l - pad - gap) / 2f;
+        for (int i = 0; i < TIMER_PRESETS.length; i++) {
+            int col = i % 2, row = i / 2;
+            float x = l + pad + col * (cellW + gap);
+            float y = top + row * (rowH + vgap);
+            timerPresetRects[i].set(x, y, x + cellW, y + rowH);
+        }
+        float rx = split + gap;
+        for (int i = 0; i < timerRowRects.length; i++) {
+            float y = top + i * (h * 0.128f);
+            timerRowRects[i].set(rx, y, r - pad, y + h * 0.110f);
+        }
+    }
+
+    /** Page: tap a preset to start a countdown; tap a running one to cancel. */
+    private void drawTimersPage(Canvas c, int w, int h, float l, float t, float r, float b) {
+        float pad = w * 0.045f;
+        float gap = w * 0.025f;
+        float split = l + pad + (r - l - pad * 2f) * 0.52f;
+
+        monoBig.setTextSize(h * 0.060f);
+        c.drawText("TIMERS", l + pad, t + h * 0.150f, monoBig);
+
+        monoDim.setTextSize(h * 0.030f);
+        String state = timers.isEmpty() ? "READY"
+                : timers.size() + (timers.size() == 1 ? " RUNNING" : " RUNNING");
+        c.drawText(state, r - pad - monoDim.measureText(state), t + h * 0.150f, monoDim);
+
+        rule.setStrokeWidth(Math.max(1f, h * 0.0035f));
+        rule.setPathEffect(new DashPathEffect(new float[]{h * 0.010f, h * 0.008f}, 0f));
+        c.drawLine(l + pad, t + h * 0.185f, r - pad, t + h * 0.185f, rule);
+
+        monoDim.setTextSize(h * 0.028f);
+        c.drawText("START", l + pad, t + h * 0.232f, monoDim);
+        c.drawText("RUNNING", split + gap, t + h * 0.232f, monoDim);
+
+        layoutTimers(w, h, l, t, r, b);
+        long since = SystemClock.elapsedRealtime() - hitPresetAt;
+        graphBox.setStrokeWidth(Math.max(1.5f, h * 0.004f));
+        mono.setTextSize(h * 0.042f);
+        for (int i = 0; i < TIMER_PRESETS.length; i++) {
+            RectF rc = timerPresetRects[i];
+            String label = TIMER_PRESETS[i] + " MIN";
+            boolean lit = i == hitPreset && since < 300;
+            if (lit) {
+                c.drawRect(rc, inverse);
+                inverseText.setTextSize(mono.getTextSize());
+                c.drawText(label, rc.centerX() - inverseText.measureText(label) / 2f,
+                        rc.centerY() + h * 0.014f, inverseText);
+            } else {
+                c.drawRect(rc, graphBox);
+                c.drawText(label, rc.centerX() - mono.measureText(label) / 2f,
+                        rc.centerY() + h * 0.014f, mono);
+            }
+        }
+
+        if (timers.isEmpty()) {
+            monoDim.setTextSize(h * 0.034f);
+            c.drawText("no timers running", split + gap, t + h * 0.310f, monoDim);
+            monoDim.setTextSize(h * 0.028f);
+            c.drawText("tap a preset on the left", split + gap, t + h * 0.360f, monoDim);
+        } else {
+            for (int i = 0; i < timers.size() && i < timerRowRects.length; i++) {
+                Timer tm = timers.get(i);
+                RectF rc = timerRowRects[i];
+                c.drawRect(rc, graphBox);
+                monoBright.setTextSize(h * 0.058f);
+                String left = fmtLeft(timerLeft(tm));
+                c.drawText(left, rc.left + h * 0.025f, rc.centerY() + h * 0.021f, monoBright);
+                monoDim.setTextSize(h * 0.028f);
+                String lbl = tm.minutes + " MIN";
+                c.drawText(lbl, rc.right - h * 0.020f - monoDim.measureText(lbl),
+                        rc.centerY() + h * 0.010f, monoDim);
+            }
+        }
+
+        monoDim.setTextSize(h * 0.028f);
+        String hint = "tap a preset to start \u00B7 tap a running timer to cancel";
+        c.drawText(hint, (w - monoDim.measureText(hint)) / 2f, b - h * 0.085f, monoDim);
+    }
+
+    private void tapTimers(float x, float y) {
+        int id = pages().get(Math.floorMod(page, pages().size()));
+        if (id != PAGE_TIMERS) return;
+        int w = getWidth(), h = getHeight();
+        float m = h * 0.030f;
+        layoutTimers(w, h, m, m, w - m, h - m);
+        for (int i = 0; i < TIMER_PRESETS.length; i++) {
+            if (!timerPresetRects[i].contains(x, y)) continue;
+            hitPreset = i;
+            hitPresetAt = SystemClock.elapsedRealtime();
+            addTimer(TIMER_PRESETS[i]);
+            return;
+        }
+        for (int i = 0; i < timers.size() && i < timerRowRects.length; i++) {
+            if (!timerRowRects[i].contains(x, y)) continue;
+            timers.remove(i);
+            invalidate();
+            return;
+        }
+    }
+
+    private void layoutOverlayButtons(int w, int h, float b) {
+        float bw = w * 0.24f, bh = h * 0.13f, gap = w * 0.03f;
+        float x = (w - bw * 2f - gap) / 2f;
+        float y = b - h * 0.20f;
+        overlayBtns[0].set(x, y, x + bw, y + bh);
+        overlayBtns[1].set(x + bw + gap, y, x + bw * 2f + gap, y + bh);
+    }
+
+    private void drawOverlayButton(Canvas c, int idx, String label, int h) {
+        RectF rc = overlayBtns[idx];
+        boolean lit = idx == hitOverlay
+                && SystemClock.elapsedRealtime() - hitOverlayAt < 300;
+        graphBox.setStrokeWidth(Math.max(1.5f, h * 0.004f));
+        if (lit) {
+            c.drawRect(rc, inverse);
+            inverseText.setTextSize(h * 0.045f);
+            c.drawText(label, rc.centerX() - inverseText.measureText(label) / 2f,
+                    rc.centerY() + h * 0.016f, inverseText);
+        } else {
+            c.drawRect(rc, graphBox);
+            mono.setTextSize(h * 0.045f);
+            c.drawText(label, rc.centerX() - mono.measureText(label) / 2f,
+                    rc.centerY() + h * 0.016f, mono);
+        }
+    }
+
+    private void drawAlarmOverlay(Canvas c, int w, int h, float l, float t, float r, float b) {
+        monoBig.setTextSize(h * 0.070f);
+        String head = "*** ALARM ***";
+        c.drawText(head, (w - monoBig.measureText(head)) / 2f, t + h * 0.145f, monoBig);
+
+        monoBright.setTextSize(h * 0.26f);
+        String time = clockText();
+        c.drawText(time, (w - monoBright.measureText(time)) / 2f, t + h * 0.500f, monoBright);
+
+        monoDim.setTextSize(h * 0.042f);
+        String date = dateFor(cfg.date.equals("off") ? "long" : cfg.date);
+        c.drawText(date, (w - monoDim.measureText(date)) / 2f, t + h * 0.600f, monoDim);
+
+        layoutOverlayButtons(w, h, b);
+        drawOverlayButton(c, 0, "SNOOZE 9 MIN", h);
+        drawOverlayButton(c, 1, "STOP", h);
+    }
+
+    private void drawTimerDoneOverlay(Canvas c, int w, int h, float l, float t, float r, float b) {
+        monoBig.setTextSize(h * 0.070f);
+        String head = "*** TIMER DONE ***";
+        c.drawText(head, (w - monoBig.measureText(head)) / 2f, t + h * 0.145f, monoBig);
+
+        monoBright.setTextSize(h * 0.21f);
+        String big = timerDoneMin + " MIN";
+        c.drawText(big, (w - monoBright.measureText(big)) / 2f, t + h * 0.480f, monoBright);
+
+        monoDim.setTextSize(h * 0.042f);
+        String time = clockText();
+        c.drawText(time, (w - monoDim.measureText(time)) / 2f, t + h * 0.585f, monoDim);
+
+        layoutOverlayButtons(w, h, b);
+        drawOverlayButton(c, 0, "+5 MIN", h);
+        drawOverlayButton(c, 1, "STOP", h);
+    }
+
+    private void tapOverlay(float x, float y) {
+        int w = getWidth(), h = getHeight();
+        layoutOverlayButtons(w, h, h - h * 0.030f);
+        for (int i = 0; i < overlayBtns.length; i++) {
+            if (!overlayBtns[i].contains(x, y)) continue;
+            hitOverlay = i;
+            hitOverlayAt = SystemClock.elapsedRealtime();
+            if (alarmRinging) {
+                if (i == 0) snoozeAlarm();
+                else dismissAlarm();
+            } else {
+                if (i == 0) moreTimer();
+                else dismissTimer();
+            }
+            return;
+        }
+    }
+
+    private String clockText() {
+        int hh = cal.get(Calendar.HOUR_OF_DAY);
+        int mm = cal.get(Calendar.MINUTE);
+        if (cfg.h24) return String.format(Locale.US, "%02d:%02d", hh, mm);
+        int h12 = hh % 12;
+        if (h12 == 0) h12 = 12;
+        return String.format(Locale.US, "%d:%02d %s", h12, mm,
+                cal.get(Calendar.AM_PM) == Calendar.PM ? "PM" : "AM");
+    }
+
+    /** Alarm time in the clock's current 12/24-hour style, for the border. */
+    private String alarmText() {
+        if (cfg.h24) return cfg.alarm;
+        int hh = Integer.parseInt(cfg.alarm.substring(0, 2));
+        int mm = Integer.parseInt(cfg.alarm.substring(3, 5));
+        int h12 = hh % 12;
+        if (h12 == 0) h12 = 12;
+        return String.format(Locale.US, "%d:%02d%s", h12, mm, hh < 12 ? "am" : "pm");
+    }
+
     /** Page: AI coding sessions running on the PC, pushed by the agent. */
     private void drawAgentsPage(Canvas c, int w, int h, float l, float t, float r, float b) {
         JSONObject root = hostJson();
@@ -1143,6 +1652,30 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     private long lastActiveAt = SystemClock.elapsedRealtime();
     private boolean saverOn;
     private static final float SAVER_BRIGHTNESS = 0.04f;
+
+    // timers & alarm
+    private static final int MAX_TIMERS = 4;
+    private static final int[] TIMER_PRESETS = {1, 5, 10, 15, 25, 45};
+    private final List<Timer> timers = new ArrayList<>();
+    private final RectF[] timerPresetRects = {new RectF(), new RectF(), new RectF(),
+            new RectF(), new RectF(), new RectF()};
+    private final RectF[] timerRowRects = {new RectF(), new RectF(), new RectF(), new RectF()};
+    private int hitPreset = -1;
+    private long hitPresetAt;
+    private boolean timerDone;
+    private int timerDoneMin = 5;
+    private long timerDoneAt;
+    private boolean alarmRinging;
+    private long alarmStartedAt;
+    private long snoozeAt;
+    private int alarmDay = -1;
+    private long lastBeepAt;
+    private ToneGenerator tone;
+    private int prevAlarmVol = -1;
+    private int prevFilter = -1;
+    private final RectF[] overlayBtns = {new RectF(), new RectF()};
+    private int hitOverlay = -1;
+    private long hitOverlayAt;
     private int osdPct = -1;              // optimistic level while the push lands
 
     /** Called for the physical volume buttons: nudge the PC's sink, show an OSD. */
@@ -1296,7 +1829,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
             nightOn = false;
         }
         float full = cfg.boost ? 1f : Math.max(0.2f, cfg.brightness / 100f);
-        if (!cfg.night && !saverOn) {
+        if (!cfg.night && !saverOn && !alarmRinging && !timerDone) {
             if (brightCur >= 0f) {           // hand brightness back to the activity
                 brightCur = -1f;
                 applyBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
@@ -1308,7 +1841,8 @@ public class ClockView extends View implements Runnable, SensorEventListener {
             else if (!nightOn && lux < cfg.nightLux) nightOn = true;
         }
         float target = nightOn ? Math.max(0.02f, cfg.nightLevel / 100f) : full;
-        if (saverOn) target = SAVER_BRIGHTNESS;
+        if (alarmRinging || timerDone) target = full;
+        else if (saverOn) target = SAVER_BRIGHTNESS;
         else if (SystemClock.elapsedRealtime() < wakeAt) target = full;
         if (brightCur < 0f) brightCur = target;
         brightCur += (target - brightCur) * 0.3f;   // ~4 s fade
@@ -1821,6 +2355,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
                     : id == PAGE_MUSIC ? "MUSIC"
                     : id == PAGE_AGENTS ? "AGENTS"
                     : id == PAGE_MACROS ? "MACROS"
+                    : id == PAGE_TIMERS ? "TIMERS"
                     : "SYSTEM";
         }
 
@@ -1845,6 +2380,13 @@ public class ClockView extends View implements Runnable, SensorEventListener {
 
         float cw = h * 0.018f, ch2 = h * 0.030f;
         float cy = b - h * 0.020f;
+        if (!timers.isEmpty()) {
+            String badge = "T-" + fmtLeft(timerLeft(nearestTimer()));
+            if (timers.size() > 1) badge += " +" + (timers.size() - 1);
+            mono.setTextSize(h * 0.032f);
+            float bx = sx - cw - h * 0.014f - h * 0.022f - mono.measureText(badge);
+            c.drawText(badge, bx, b - h * 0.020f, mono);
+        }
         c.drawRect(sx - cw - h * 0.014f, cy - ch2,
                 sx - h * 0.014f, cy, cursor);
     }
@@ -1883,6 +2425,7 @@ public class ClockView extends View implements Runnable, SensorEventListener {
     private List<Integer> pages() {
         List<Integer> ids = new ArrayList<>(5);
         ids.add(PAGE_CLOCK);
+        if (cfg.timers) ids.add(PAGE_TIMERS);
         if (cfg.weather) ids.add(PAGE_WEATHER);
         if (cfg.music) ids.add(PAGE_MUSIC);
         if (cfg.agents) ids.add(PAGE_AGENTS);

@@ -28,8 +28,8 @@ also means no accounts, no API keys on the device, and nothing to leak.
 
 ## Features
 
-- **Seven built-in pages** (clock, weather, now playing, agents, host stats,
-  calendar, system info) plus custom pages of your own
+- **Nine built-in pages** (clock, timers, weather, now playing, agents, macros,
+  host stats, calendar, system info) plus custom pages of your own
 - **Music**: now playing, cover art, progress bar, synced lyrics, and
   prev/play-pause/next + volume controls for the PC's PipeWire sink. The
   hardware volume buttons work from any page.
@@ -38,6 +38,9 @@ also means no accounts, no API keys on the device, and nothing to leak.
 - **Night dimming** from the ambient light sensor, with tap-to-wake
 - **Macro buttons**: run scripts, apps or window-manager commands on the PC
   from the touch screen
+- **Timers and a wake-up alarm**: countdown presets with a chime, a badge on
+  every page, and a full-screen alarm with snooze — all on the device, so they
+  work with the PC off
 - **Screen saver** after a few idle minutes — a minimal dim clock (or a blank
   screen), back on any touch
 - **Host stats**: CPU/MEM/GPU area charts with 5 minutes of history, plus load,
@@ -92,7 +95,8 @@ append-only spool file that the agent polls four times a second.
 
 - Linux (developed on Arch + Hyprland) with `adb`
 - Python 3.10+ — the agent is stdlib only
-- For the configurator: GTK4 + PyGObject (`python-gobject`)
+- For the configurator: GTK4 + PyGObject (`python-gobject`) — `install.sh` can
+  install it, plus adb and the JDK, with your distro's package manager
 - For the APK: JDK 17 and Android SDK `platforms;android-34`,
   `build-tools;34.0.0`
 - For music: a running MPRIS player (Spotify desktop, VLC, a browser tab…)
@@ -103,9 +107,15 @@ append-only spool file that the agent polls four times a second.
 ```bash
 git clone https://github.com/<you>/clock-tui.git
 cd clock-tui
+./install.sh --check      # distro, package manager, missing dependencies
 ./install.sh              # build, install, start the agent, add the menu entry
 ./install.sh --kiosk      # same, plus make it the HOME app (boots to the clock)
 ```
+
+It detects the distro and package manager (**pacman**, **apt**, **dnf**,
+**zypper**, **apk**, or **xbps**) and offers to install whatever is missing:
+adb, a JDK, Python 3, GTK4 and PyGObject. Answer `y`, or pass `--yes` to skip
+the prompt; `--no-deps` never touches the package manager.
 
 `install.sh` needs exactly one authorized device; set `CLOCK_SERIAL` if you have
 several. It skips the service or desktop entry with `--no-service` /
@@ -143,6 +153,7 @@ with `adb shell cmd package resolve-activity --brief -a android.intent.action.MA
 | Page | Content |
 |------|---------|
 | CLOCK | big 5×7 block-digit time, full date line |
+| TIMERS | 1/5/10/15/25/45-minute presets, running countdowns, tap to cancel |
 | WEATHER | temperature, condition, feels-like, humidity, wind, 4-day forecast |
 | MUSIC | cover art, title/artist/album, progress, synced lyrics, transport + volume |
 | AGENTS | AI coding sessions on the PC, with BUSY / DONE / IDLE state |
@@ -270,6 +281,7 @@ two `app-server` processes for one installation.
 - brightness, max-brightness boost, **night dimming** (lux threshold, level,
   and *Preview dark/bright* to test it)
 - **screen saver**: idle minutes and style (dim clock / blank)
+- **timers page** toggle, daily **alarm** time, and *Test alarm now*
 - custom pages: title, monospace text, metric checkboxes
 - **Sync device clock** (root) and **Apply** / **Reload**
 
@@ -297,14 +309,16 @@ Everything lives in the app's external files dir and can be edited by hand:
  "calendar":true,"system":true,"rotate":0,"boost":false,
  "date":"long","theme":"green","brightness":100,
  "night":true,"nightLux":20,"nightLevel":18,
- "saver":true,"saverMin":5,"saverMode":"dim","macros":true}
+ "saver":true,"saverMin":5,"saverMode":"dim","macros":true,
+ "timers":true,"alarmOn":false,"alarm":"06:30"}
 ```
 
 `date`: `long|short|iso|off` · `theme`: `green|amber|cyan|mono` ·
 `rotate`: seconds, 0 = off · `brightness`: `20..100` · `night`: dim in the dark ·
 `nightLux`: threshold in lux · `nightLevel`: brightness % at night ·
 `saver`: enable the screen saver · `saverMin`: idle minutes before it starts ·
-`saverMode`: `dim` (minimal clock) or `off` (blank).
+`saverMode`: `dim` (minimal clock) or `off` (blank) · `timers`: show the timers
+page · `alarmOn`: enable the daily alarm · `alarm`: `HH:MM` in 24-hour time.
 
 Settings can also be pushed without the GUI — base64 JSON in an intent extra:
 
@@ -358,6 +372,64 @@ date — no frame, no status bar, no scanlines:
 regular app cannot power the panel down). Any touch, volume key or
 `--ei page_delta` wakes it, and the normal night/brightness logic takes over
 again. Auto-rotate is paused while the saver runs.
+
+## Timers and alarm
+
+The TIMERS page has six one-tap presets (1, 5, 10, 15, 25, 45 minutes). Tap one
+and it starts immediately; up to four run at once. While any timer is running,
+every page shows the nearest one in the status bar (`T-04:12`, plus `+1` for
+extra timers), and the countdown is based on `elapsedRealtime`, so it is immune
+to wall-clock jumps and RTC fixes.
+
+```
+TIMERS                                    1 RUNNING
+──────────────────────────────────────────────────
+START                       RUNNING
+┌──────────┐ ┌──────────┐   ┌──────────────────┐
+│  1 MIN   │ │  5 MIN   │   │ 00:58       1 MIN│
+└──────────┘ └──────────┘   └──────────────────┘
+┌──────────┐ ┌──────────┐
+│ 10 MIN   │ │ 15 MIN   │   tap a running timer
+└──────────┘ └──────────┘   to cancel it
+```
+
+![timer page](docs/timers.png)
+
+When a timer reaches zero the screen takes over with **TIMER DONE**, a chime,
+and two buttons: `+5 MIN` and `STOP`. The chime repeats for five minutes (then
+the screen stays until touched). Tap a running row to cancel it.
+
+![timer done](docs/timer.png)
+
+The alarm is a daily wake-up time, set in the configurator or with
+`alarm`/`alarmOn`, with the armed time shown in the top border (`· AL 6:30am`).
+At the set minute the clock wakes from the saver, goes to full brightness and
+shows **ALARM** until you press `SNOOZE 9 MIN` or `STOP`. It rings for at most
+10 minutes if nobody is home. The alarm raises the device's alarm-stream volume
+to maximum while ringing and restores it afterwards, so a muted media stream
+cannot silence it.
+
+![alarm](docs/alarm.png)
+
+Both features live entirely on the device — no host agent, no network.
+
+The Show is often left in **total-silence Do Not Disturb**, which mutes even the
+alarm stream. While a timer or alarm sounds, the clock switches the interruption
+filter to *alarms only* and puts the previous filter back when it stops. That
+needs one-time DND access, which `install.sh` grants automatically:
+
+```bash
+adb shell cmd notification allow_dnd tui.clock
+```
+
+Without it the alarm screen still appears, but the Show's DND setting keeps the
+tone silent. You can verify the wiring with `settings get global zen_mode` (3
+while ringing, back to 2 after `STOP`).
+
+```bash
+adb shell am start -n tui.clock/.MainActivity --ei alarm 1       # ring now
+adb shell am start -n tui.clock/.MainActivity --ei timer 25      # show TIMER DONE
+```
 
 ## Brightness
 
@@ -423,6 +495,8 @@ Useful test hooks:
 adb shell am start -n tui.clock/.MainActivity --ei page_delta 1   # next page
 adb shell am start -n tui.clock/.MainActivity --ei lux 5          # fake sensor
 adb shell am start -n tui.clock/.MainActivity --ei idle 1         # force the saver
+adb shell am start -n tui.clock/.MainActivity --ei alarm 1        # ring the alarm
+adb shell am start -n tui.clock/.MainActivity --ei timer 25       # timer-done screen
 adb shell am start -n tui.clock/.MainActivity --es c64 "$B64"     # push config
 adb logcat -s clock.tui                                           # lux readings
 ```

@@ -25,6 +25,9 @@ public final class Config {
     public boolean music     = true;    // show the now-playing page
     public boolean agents    = true;    // show the AI agents page
     public boolean macros    = true;    // show the macro buttons page
+    public boolean timers    = true;    // show the timers page
+    public boolean alarmOn   = false;   // wake-up alarm enabled
+    public String  alarm     = "06:30"; // alarm time, 24-hour HH:MM
     public boolean boost     = false;   // max brightness: palette pushed to white
     public int     rotate    = 0;       // auto-advance pages every N seconds (0 = off)
     public String  date      = "long";  // long | short | iso | off
@@ -74,6 +77,9 @@ public final class Config {
         c.music      = o.optBoolean("music", c.music);
         c.agents     = o.optBoolean("agents", c.agents);
         c.macros     = o.optBoolean("macros", c.macros);
+        c.timers     = o.optBoolean("timers", c.timers);
+        c.alarmOn    = o.optBoolean("alarmOn", c.alarmOn);
+        c.alarm      = validAlarm(o.optString("alarm", c.alarm));
         c.rotate     = Math.max(0, Math.min(3600, o.optInt("rotate", c.rotate)));
         c.date       = oneOf(o.optString("date", c.date), "long", "short", "iso", "off");
         c.theme      = oneOf(o.optString("theme", c.theme), "green", "amber", "cyan", "mono");
@@ -102,6 +108,9 @@ public final class Config {
             o.put("music", music);
             o.put("agents", agents);
             o.put("macros", macros);
+            o.put("timers", timers);
+            o.put("alarmOn", alarmOn);
+            o.put("alarm", alarm);
             o.put("rotate", rotate);
             o.put("date", date);
             o.put("theme", theme);
@@ -129,6 +138,12 @@ public final class Config {
         } catch (Exception e) {
             Log.w(TAG, "could not save config: " + e);
         }
+    }
+
+    /** Accept only HH:MM in 24-hour time; anything else falls back to 06:30. */
+    private static String validAlarm(String v) {
+        if (v != null && v.matches("([01][0-9]|2[0-3]):[0-5][0-9]")) return v;
+        return "06:30";
     }
 
     private static String oneOf(String v, String... allowed) {
